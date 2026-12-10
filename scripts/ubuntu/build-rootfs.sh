@@ -47,6 +47,9 @@ cat > "$ROOTFS/etc/apt/apt.conf.d/99sandbox-languages" <<'EOF'
 Acquire::Languages "none";
 APT::Sandbox::User "root";
 EOF
+# Build-time saja: lewati fsync dpkg agar instalasi di bawah proot+qemu jauh
+# lebih cepat. Dihapus lagi sebelum rootfs dikemas (langkah 7).
+printf 'force-unsafe-io\n' > "$ROOTFS/etc/dpkg/dpkg.cfg.d/02_unsafe_io"
 cat > "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources" <<'EOF'
 Types: deb
 URIs: http://ports.ubuntu.com/ubuntu-ports/
@@ -140,6 +143,7 @@ qemu-aarch64-static -L "$ROOTFS" "$ROOTFS/usr/bin/node" "$ROOTFS/usr/share/nodej
 
 echo "== 7. Slimming + kemas tar ustar =="
 run_guest 'apt-get clean; rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /root/.cache; find / -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null; true'
+rm -f "$ROOTFS/etc/dpkg/dpkg.cfg.d/02_unsafe_io"
 rm -rf "$ROOTFS/var/minis"
 rm -f "$ROOTFS/usr/bin/qemu-aarch64-static"
 # Parser tar di aplikasi hanya mendukung ustar; hardlink diekstrak tanpa bit

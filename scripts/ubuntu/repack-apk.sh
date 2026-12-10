@@ -20,7 +20,7 @@ UPSTREAM_TAG="${UPSTREAM_TAG:-0-beta-build48}"
 UPSTREAM_ASSET="${UPSTREAM_ASSET:-MinisApp-1.16-beta.10-build48-arm64-v8a.apk}"
 ROOTFS_TAR="${ROOTFS_TAR:-$ROOT/build/ubuntu-rootfs/rootfs.tar}"
 OVERLAY="$ROOT/scripts/ubuntu/overlay"
-WORK="$ROOT/build/repack"
+WORK="${RUNNER_TEMP:-/tmp}/minis-repack"
 DIST="$ROOT/dist"
 OUT="$DIST/Minis-ubuntu-arm64.apk"
 
