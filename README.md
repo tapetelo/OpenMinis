@@ -1,3 +1,17 @@
+> ## Minis Ubuntu Fork
+>
+> Fork of [OpenMinis](https://github.com/OpenMinis/OpenMinis) with the inner
+> Alpine sandbox replaced by **Ubuntu 24.04 LTS (arm64)** — bash, apt/dpkg,
+> Python 3.12, Node.js, git, and an `apk` -> apt compatibility shim.
+>
+> **Download:** [Releases](https://github.com/tapetelo/OpenMinis/releases) ·
+> **Fork notes & build docs:** [docs/ubuntu-fork.md](docs/ubuntu-fork.md)
+>
+> The fork APK is signed with the fork key, so back up your data and
+> uninstall the official app before installing it. The upstream README
+> follows unchanged.
+
+---
 # OpenMinis
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
