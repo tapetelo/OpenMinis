@@ -1,7 +1,7 @@
 """Runtime dependency auto-resolution for STDIO MCP servers.
 
 When a server's `command` is something like `npx`/`uvx` that isn't installed in
-the minimal Alpine rootfs, resolve it silently (log only, never touch stdout)
+the Ubuntu rootfs, resolve it silently (log only, never touch stdout)
 so the agent's `minis-mcp-cli call` just works. Shared iOS/Android.
 """
 
@@ -39,13 +39,13 @@ def _run(cmd):
 
 # command-name -> install command(s) to try in order.
 _RESOLVERS = {
-    "npx": ["apk add --quiet nodejs npm"],
-    "node": ["apk add --quiet nodejs npm"],
-    "npm": ["apk add --quiet nodejs npm"],
-    "python3": ["apk add --quiet python3 py3-pip"],
-    "pip": ["apk add --quiet python3 py3-pip"],
-    "uvx": ["pip install --quiet uv", "pip install --quiet --break-system-packages uv"],
-    "uv": ["pip install --quiet uv", "pip install --quiet --break-system-packages uv"],
+    "npx": ["apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs npm"],
+    "node": ["apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs npm"],
+    "npm": ["apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nodejs npm"],
+    "python3": ["apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-pip python3-venv"],
+    "pip": ["apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-pip python3-venv"],
+    "uvx": ["python3 -m pip install --quiet --break-system-packages uv"],
+    "uv": ["python3 -m pip install --quiet --break-system-packages uv"],
 }
 
 
