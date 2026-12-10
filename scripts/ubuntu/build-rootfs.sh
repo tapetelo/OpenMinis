@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# build-rootfs.sh — bangun rootfs Ubuntu 24.04 arm64 untuk sandbox Minis (Android/PRoot).
+#
+# Menggantikan Alpine minirootfs: Ubuntu Base resmi + paket sandbox setara
+# (bash, python3/pip/venv, nodejs/npm, git, curl, jq, openssh-client,
+# busybox-static, dll), shim `apk` -> apt untuk perintah lama, lalu dikemas
+# sebagai tar ustar (parser tar di aplikasi hanya mendukung ustar).
+#
+# Output: build/ubuntu-rootfs/rootfs.tar
+# Butuh di host: curl, tar, proot, qemu-aarch64-static.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+WORK="$ROOT/build/ubuntu-rootfs"
+ROOTFS="$WORK/rootfs"
+UBUNTU_VERSION="24.04.5"
+BASE_URL="https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release"
+BASE_FILE="ubuntu-base-${UBUNTU_VERSION}-base-arm64.tar.gz"
+
+mkdir -p "$WORK"
+cd "$WORK"
+
+echo "== 1. Unduh + verifikasi Ubuntu Base $UBUNTU_VERSION arm64 =="
+[ -f SHA256SUMS ] || curl -fsSL -o SHA256SUMS "$BASE_URL/SHA256SUMS"
+[ -f "$BASE_FILE" ] || curl -fsSL -o "$BASE_FILE" "$BASE_URL/$BASE_FILE"
+sha256sum -c SHA256SUMS --ignore-missing
+
+echo "== 2. Ekstrak rootfs =="
+rm -rf "$ROOTFS"; mkdir -p "$ROOTFS"
+tar -xzf "$BASE_FILE" -C "$ROOTFS"
+
+echo "== 3. Siapkan rootfs untuk apt di bawah proot+qemu =="
+cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf" || true
+printf '#!/bin/sh\nexit 101\n' > "$ROOTFS/usr/sbin/policy-rc.d"; chmod 755 "$ROOTFS/usr/sbin/policy-rc.d"
+printf '[global]\nbreak-system-packages = true\n' > "$ROOTFS/etc/pip.conf"
+mkdir -p "$ROOTFS/etc/dpkg/dpkg.cfg.d" "$ROOTFS/etc/apt/apt.conf.d" "$ROOTFS/etc/apt/sources.list.d"
+cat > "$ROOTFS/etc/dpkg/dpkg.cfg.d/01_nodoc" <<'EOF'
+path-exclude=/usr/share/man/*
+path-exclude=/usr/share/info/*
+path-exclude=/usr/share/doc/*/README*
+path-exclude=/usr/share/doc/*/changelog*
+path-exclude=/usr/share/locale/*
+path-include=/usr/share/locale/en*
+path-include=/usr/share/locale/id*
+EOF
+cat > "$ROOTFS/etc/apt/apt.conf.d/99sandbox-languages" <<'EOF'
+Acquire::Languages "none";
+APT::Sandbox::User "root";
+EOF
+# Build-time saja: lewati fsync dpkg agar instalasi di bawah proot+qemu jauh
+# lebih cepat. Dihapus lagi sebelum rootfs dikemas (langkah 7).
+printf 'force-unsafe-io\n' > "$ROOTFS/etc/dpkg/dpkg.cfg.d/02_unsafe_io"
+cat > "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources" <<'EOF'
+Types: deb
+URIs: http://ports.ubuntu.com/ubuntu-ports/
+Suites: noble noble-updates noble-security
+Components: main universe restricted multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+EOF
+rm -f "$ROOTFS/etc/apt/sources.list"
+
+run_guest() {
+  proot -0 -q /usr/bin/qemu-aarch64-static -r "$ROOTFS" -b /dev -b /proc -b /sys -w /root \
+    /bin/bash -lc "$1"
+}
+
+echo "== 4. apt update + pasang paket sandbox =="
+export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+run_guest 'apt-get update'
+run_guest 'apt-get install -y --no-install-recommends bash coreutils curl git jq openssh-client python3 python3-pip python3-venv nodejs npm ca-certificates tzdata procps file unzip zip xz-utils busybox-static less python3-httpx iproute2 iputils-ping'
+
+echo "== 5. Struktur sandbox + shim apk->apt =="
+mkdir -p "$ROOTFS/etc/apk" "$ROOTFS/usr/local/bin" "$ROOTFS/var/minis"
+printf '# Placeholder: sandbox Ubuntu memakai apt (/etc/apt/sources.list.d/ubuntu.sources).\n' > "$ROOTFS/etc/apk/repositories"
+cat > "$ROOTFS/usr/local/bin/apk" <<'SHIM'
+#!/bin/sh
+# apk — shim kompatibilitas Alpine -> apt untuk sandbox Ubuntu Minis.
+export DEBIAN_FRONTEND=noninteractive
+map_pkg() {
+  case "$1" in
+    py3-pip) echo "python3-pip" ;;
+    py3-*) echo "python3-${1#py3-}" ;;
+    build-base) echo "build-essential" ;;
+    musl-dev) echo "libc6-dev" ;;
+    linux-headers) echo "linux-libc-dev" ;;
+    openssh) echo "openssh-client" ;;
+    *) echo "$1" ;;
+  esac
+}
+cmd="$1"; [ $# -gt 0 ] && shift
+case "$cmd" in
+  add)
+    pkgs=""
+    for a in "$@"; do case "$a" in -*) ;; *) pkgs="$pkgs $(map_pkg "$a")" ;; esac; done
+    [ -z "$pkgs" ] && { echo "apk(shim): tidak ada paket" >&2; exit 1; }
+    apt-get update -qq || true
+    # shellcheck disable=SC2086
+    exec apt-get install -y --no-install-recommends $pkgs ;;
+  update) exec apt-get update ;;
+  upgrade) apt-get update -qq || true; exec apt-get upgrade -y ;;
+  del|remove)
+    pkgs=""; for a in "$@"; do case "$a" in -*) ;; *) pkgs="$pkgs $(map_pkg "$a")" ;; esac; done
+    # shellcheck disable=SC2086
+    exec apt-get remove -y $pkgs ;;
+  search) exec apt-cache search "$@" ;;
+  info) if [ $# -eq 0 ]; then exec dpkg -l; fi; exec apt-cache show "$@" ;;
+  --version|version) echo "apk shim (apt backend) 1.0 — sandbox Ubuntu Minis" ;;
+  *) echo "apk(shim): subcommand '$cmd' tidak didukung; gunakan apt/apt-get langsung." >&2; exit 1 ;;
+esac
+SHIM
+chmod 755 "$ROOTFS/usr/local/bin/apk"
+[ -e "$ROOTFS/usr/bin/ash" ] || ln -s busybox "$ROOTFS/usr/bin/ash"
+echo "minis" > "$ROOTFS/etc/hostname"
+printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$ROOTFS/etc/resolv.conf"
+ln -sf /usr/share/zoneinfo/Asia/Jakarta "$ROOTFS/etc/localtime"
+echo "Asia/Jakarta" > "$ROOTFS/etc/timezone"
+: > "$ROOTFS/etc/machine-id" 2>/dev/null || true
+if ! grep -q 'MinisApp shell configuration (Ubuntu fork)' "$ROOTFS/etc/bash.bashrc" 2>/dev/null; then
+  cat >> "$ROOTFS/etc/bash.bashrc" <<'EOF'
+
+# MinisApp shell configuration (Ubuntu fork)
+export PS1='\u@minis:\w\$ '
+export HISTFILE="$HOME/.bash_history"
+export HISTSIZE=1000
+export PAGER=less
+export BROWSER=/usr/local/bin/minis-open
+export UV_LINK_MODE=symlink
+EOF
+fi
+if ! grep -q "PS1='\\\\u@minis" "$ROOTFS/root/.bashrc" 2>/dev/null; then
+  cat >> "$ROOTFS/root/.bashrc" <<'EOF'
+
+# MinisApp shell configuration (Ubuntu fork)
+export PS1='\u@minis:\w\$ '
+export BROWSER=/usr/local/bin/minis-open
+export UV_LINK_MODE=symlink
+EOF
+fi
+
+echo "== 6. Uji cepat rootfs =="
+run_guest 'head -3 /etc/os-release; uname -m; python3 --version; node --version; git --version; jq --version; apk --version; busybox echo BUSYBOX_OK; python3 -c "import httpx; print(httpx.__version__)"'
+qemu-aarch64-static -L "$ROOTFS" "$ROOTFS/usr/bin/node" "$ROOTFS/usr/share/nodejs/npm/bin/npm-cli.js" --version
+
+echo "== 7. Slimming + kemas tar ustar =="
+run_guest 'apt-get clean; rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /root/.cache; find / -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null; true'
+rm -f "$ROOTFS/etc/dpkg/dpkg.cfg.d/02_unsafe_io"
+rm -rf "$ROOTFS/var/minis"
+rm -f "$ROOTFS/usr/bin/qemu-aarch64-static"
+# Parser tar di aplikasi hanya mendukung ustar; hardlink diekstrak tanpa bit
+# executable, jadi dereference hardlink. Periksa path terpanjang dulu.
+(cd "$ROOTFS" && find . -printf '%p\n' | awk '{print length, $0}' | sort -rn | head -3) || true
+tar --format=ustar --hard-dereference --numeric-owner --owner=0 --group=0 -cf "$WORK/rootfs.tar" -C "$ROOTFS" .
+ls -lh "$WORK/rootfs.tar"
+tar -tf "$WORK/rootfs.tar" | grep -E '^\./etc/os-release$|^\./usr/local/bin/apk$|^\./usr/bin/busybox$|^\./usr/bin/apt-get$'
+echo "SELESAI: $WORK/rootfs.tar"

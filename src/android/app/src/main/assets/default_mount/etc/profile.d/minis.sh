@@ -6,16 +6,22 @@
 # relying on \h, so the prompt is stable regardless of what /etc/hostname
 # happens to contain. We do the same on Android so a fresh install
 # matches without needing a rootfs rebuild.
-export PS1='\u@minis:\w\$ '
+# Ubuntu fork: prompt shows a literal \w in every directory (user preference,
+# matching the nanoMuse Ubuntu fork). dash does not expand \u/\w in PS1, so
+# \w prints as-is there; bash needs \\w to render the literal text.
+if [ -n "${BASH_VERSION:-}" ]; then
+  export PS1='\u@minis:\\w\$ '
+else
+  export PS1='root@minis:\w$ '
+fi
 
-# Enable ash command history with arrow keys
-export HISTFILE="$HOME/.ash_history"
+# Enable bash command history with arrow keys
+export HISTFILE="$HOME/.bash_history"
 export HISTSIZE=1000
 
-# Point ENV to .ashrc so interactive ash picks up line-editing config
-export ENV="$HOME/.ashrc"
+# Ubuntu login shell is bash; interactive bash reads ~/.bashrc and /etc/bash.bashrc.
 
-# Default pager — less is standard on Alpine; keep explicit for scripts
+# Default pager — less is preinstalled in this Ubuntu rootfs; keep explicit for scripts
 # that probe $PAGER.
 export PAGER=less
 
@@ -44,3 +50,28 @@ export UV_LINK_MODE=symlink
 # core.createObject=rename through GIT_CONFIG_COUNT / GIT_CONFIG_KEY_0 /
 # GIT_CONFIG_VALUE_0, injected by PRootKernel into every shell (login or
 # not), and RootfsManager removes the invalid line from /etc/gitconfig at boot.
+
+# [DOC-261106-05] A profile script that writes `export PATH=\"$X/bin:$PATH\"`
+# (escaped quotes) puts literal quote characters into PATH: the first and last
+# entries become `"/usr/lib/...` and `/bin"`, so /bin stops resolving and
+# ls / cat / sh are "not found". A quote is never part of a real directory
+# here, so drop them. profile.d runs in name order; minis.sh comes after
+# scripts such as android-sdk.sh that users add.
+# Pure shell, no external command: the broken PATH may not find one.
+case "$PATH" in
+    *\"*|*\'*)
+        _minis_p=$PATH
+        _minis_o=
+        while [ -n "$_minis_p" ]; do
+            _minis_c=${_minis_p%"${_minis_p#?}"}
+            _minis_p=${_minis_p#?}
+            case "$_minis_c" in
+                \"|\') ;;
+                *) _minis_o=$_minis_o$_minis_c ;;
+            esac
+        done
+        PATH=$_minis_o
+        export PATH
+        unset _minis_p _minis_o _minis_c
+        ;;
+esac
