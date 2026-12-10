@@ -1,0 +1,86 @@
+name: Minis Ubuntu APK
+
+# Membangun APK Minis dengan sandbox Ubuntu 24.04 arm64 (metode repack):
+# APK resmi upstream + rootfs Ubuntu, ditandatangani keystore dari Secrets.
+# Jalankan manual (workflow_dispatch) untuk artifact, atau dorong tag
+# ubuntu-v* untuk membuat GitHub Release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_tag:
+        description: "Tag rilis upstream OpenMinis"
+        default: "0-beta-build48"
+      upstream_asset:
+        description: "Nama file APK upstream"
+        default: "MinisApp-1.16-beta.10-build48-arm64-v8a.apk"
+  push:
+    tags:
+      - "ubuntu-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build APK Ubuntu
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Pasang proot dan qemu
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y proot qemu-user-static
+
+      - name: Siapkan JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Bangun rootfs Ubuntu
+        run: bash scripts/ubuntu/build-rootfs.sh
+
+      - name: Siapkan keystore dari secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::Secret ANDROID_KEYSTORE_BASE64 belum diset. Lihat docs/ubuntu-fork.md bagian Secrets."
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
+          test -s "$RUNNER_TEMP/keystore.jks"
+
+      - name: Repack dan tanda tangani APK
+        env:
+          UPSTREAM_TAG: ${{ inputs.upstream_tag || '0-beta-build48' }}
+          UPSTREAM_ASSET: ${{ inputs.upstream_asset || 'MinisApp-1.16-beta.10-build48-arm64-v8a.apk' }}
+          ROOTFS_TAR: ${{ github.workspace }}/build/ubuntu-rootfs/rootfs.tar
+          KEYSTORE: ${{ runner.temp }}/keystore.jks
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: bash scripts/ubuntu/repack-apk.sh
+
+      - name: Unggah artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Minis-ubuntu-arm64
+          path: |
+            dist/Minis-ubuntu-arm64.apk
+            dist/Minis-ubuntu-arm64.apk.sha256
+          if-no-files-found: error
+
+      - name: Buat GitHub Release (khusus tag)
+        if: startsWith(github.ref, 'refs/tags/ubuntu-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            dist/Minis-ubuntu-arm64.apk \
+            dist/Minis-ubuntu-arm64.apk.sha256 \
+            --title "Minis Ubuntu $GITHUB_REF_NAME" \
+            --notes "APK Minis dengan sandbox Ubuntu 24.04 arm64 (basis upstream 1.16-beta.10 build 48). Catatan pasang dan peringatan kunci tanda tangan: lihat docs/ubuntu-fork.md."
