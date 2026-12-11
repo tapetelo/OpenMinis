@@ -65,6 +65,14 @@ jobs:
           path: ${{ runner.temp }}/build-rootfs.log
           if-no-files-found: ignore
 
+      - name: Tampilkan ekor log build (bila gagal)
+        if: failure()
+        run: |
+          echo "== 80 baris terakhir log build =="
+          tail -n 80 "$RUNNER_TEMP/build-rootfs.log" | while IFS= read -r l; do
+            printf '::error::%s\n' "$l"
+          done
+
       - name: Siapkan keystore dari secrets
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
