@@ -1,9 +1,14 @@
 # Fork Minis Ubuntu
 
 Fork ini mengganti sandbox Alpine Linux di Minis (Android) dengan
-**Ubuntu 24.04 LTS arm64**, dijalankan tetap lewat PRoot yang sama.
+**Ubuntu 26.04 LTS arm64** ("Resolute Raccoon"), dijalankan tetap lewat
+PRoot yang sama. Di dalamnya: **Python 3.14** (bawaan Ubuntu 26.04) dan
+**Node.js v26 LTS** (tarball resmi nodejs.org, karena repo Ubuntu 26.04
+masih menyediakan Node 22).
 
-Basis rilis pertama: upstream **1.16-beta.10 (build 48)**, tag `0-beta-build48`.
+Basis rilis: upstream **1.16-beta.10 (build 48)**, tag `0-beta-build48`.
+Rilis `ubuntu-v1.0.0` memakai Ubuntu 24.04; mulai `ubuntu-v1.1.0` memakai
+Ubuntu 26.04 LTS + Python 3.14 + Node v26.
 
 ## Kenapa bisa diganti
 
@@ -25,13 +30,14 @@ Titik yang benar-benar Alpine-spesifik hanya sedikit:
 ## Metode build (repack)
 
 `scripts/ubuntu/build-rootfs.sh` membangun rootfs Ubuntu dari Ubuntu Base
-resmi: paket sandbox setara (bash, coreutils, curl, git, jq, openssh-client,
-python3/pip/venv, nodejs/npm, python3-httpx, busybox-static, procps, less,
-iproute2, iputils-ping, dll), shim `apk` -> apt untuk perintah lama,
-`/etc/pip.conf` break-system-packages, dan placeholder `etc/apk/repositories`
-agar penulis mirror bawaan aplikasi tidak gagal. Rootfs dikemas sebagai tar
-**ustar** dengan hardlink di-dereference (parser tar aplikasi hanya
-mendukung ustar).
+resmi 26.04.1: paket sandbox setara (bash, coreutils, curl, git, jq,
+openssh-client, python3.14/pip/venv, python3-httpx, busybox-static, procps,
+less, iproute2, iputils-ping, dll), Node.js v26 LTS dari tarball resmi
+nodejs.org (hash dipin di skrip, dipasang ke `/usr/local` dengan symlink di
+`/usr/bin`), shim `apk` -> apt untuk perintah lama, `/etc/pip.conf`
+break-system-packages, dan placeholder `etc/apk/repositories` agar penulis
+mirror bawaan aplikasi tidak gagal. Rootfs dikemas sebagai tar **ustar**
+dengan hardlink di-dereference (parser tar aplikasi hanya mendukung ustar).
 
 `scripts/ubuntu/repack-apk.sh` mengambil APK resmi upstream, mengganti
 asset rootfs (nama asset dipertahankan agar runtime tetap mengenalnya) dan
@@ -55,7 +61,14 @@ menolak memasangnya menimpa instalasi resmi, jadi:
 2. Uninstall Minis resmi.
 3. Pasang `Minis-ubuntu-arm64.apk` dari Releases fork ini.
 4. Buka aplikasi; ekstraksi rootfs pertama butuh waktu. Di shell, cek
-   `cat /etc/os-release` harus menunjukkan Ubuntu 24.04.
+   `cat /etc/os-release` harus menunjukkan Ubuntu 26.04, `python3 --version`
+   menunjukkan 3.14, dan `node --version` menunjukkan v26.
+
+Catatan upgrade dari rilis fork 24.04: APK ditandatangani kunci yang sama
+sehingga bisa dipasang menimpa, tetapi rootfs Ubuntu 24.04 yang sudah
+terekstrak di perangkat tidak otomatis diganti 26.04 (aplikasi hanya
+mengekstrak rootfs bila belum ada). Untuk benar-benar pindah ke 26.04,
+backup data, lalu hapus data aplikasi / uninstall dan pasang bersih.
 
 Update fork berikutnya memakai kunci yang sama, jadi bisa dipasang menimpa
 tanpa uninstall.
@@ -74,7 +87,7 @@ Keystore tidak pernah disimpan di repo.
 ## Build lokal
 
 ```bash
-sudo apt-get install -y proot qemu-user-static
+sudo apt-get install -y proot qemu-user-static xz-utils binutils-aarch64-linux-gnu
 bash scripts/ubuntu/build-rootfs.sh
 KEYSTORE=... KEYSTORE_PASSWORD=... KEY_ALIAS=... KEY_PASSWORD=... \
   bash scripts/ubuntu/repack-apk.sh

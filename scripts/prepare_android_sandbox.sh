@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Prepare Android sandbox assets in src/android/app/src/main/assets/:
-#   1. Build the Ubuntu 24.04 arm64 rootfs (fork ini mengganti Alpine)
+#   1. Build the Ubuntu 26.04 LTS arm64 rootfs (fork ini mengganti Alpine)
 #   2. Check that the PRoot binary is present
 #
 # The PRoot binary (assets/proot-aarch64) is produced by deps/build_proot.sh,
@@ -29,7 +29,7 @@ PROOT_FILE="$ASSETS_DIR/proot-aarch64"
 if [ -f "$ROOTFS_FILE" ]; then
     echo "✓ Ubuntu rootfs already exists: $ROOTFS_FILE"
 else
-    echo "Building Ubuntu 24.04 arm64 rootfs..."
+    echo "Building Ubuntu 26.04 LTS arm64 rootfs..."
     bash "$PROJECT_ROOT/scripts/ubuntu/build-rootfs.sh"
     gzip -c "$PROJECT_ROOT/build/ubuntu-rootfs/rootfs.tar" > "$ROOTFS_FILE"
     echo "✓ Built: $ROOTFS_FILE ($(du -h "$ROOTFS_FILE" | cut -f1))"

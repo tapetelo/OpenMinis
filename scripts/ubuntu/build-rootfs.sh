@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
-# build-rootfs.sh — bangun rootfs Ubuntu 24.04 arm64 untuk sandbox Minis (Android/PRoot).
+# build-rootfs.sh — bangun rootfs Ubuntu 26.04 LTS arm64 untuk sandbox Minis (Android/PRoot).
 #
 # Menggantikan Alpine minirootfs: Ubuntu Base resmi + paket sandbox setara
-# (bash, python3/pip/venv, nodejs/npm, git, curl, jq, openssh-client,
-# busybox-static, dll), shim `apk` -> apt untuk perintah lama, lalu dikemas
-# sebagai tar ustar (parser tar di aplikasi hanya mendukung ustar).
+# (bash, Python 3.14 bawaan Resolute, git, curl, jq, openssh-client,
+# busybox-static, dll), Node.js v26 LTS dari tarball resmi nodejs.org
+# (repo Ubuntu masih Node 22), shim `apk` -> apt untuk perintah lama, lalu
+# dikemas sebagai tar ustar (parser tar di aplikasi hanya mendukung ustar).
 #
 # Output: build/ubuntu-rootfs/rootfs.tar
-# Butuh di host: curl, tar, proot, qemu-aarch64-static.
+# Butuh di host: curl, tar, xz, proot, qemu-aarch64-static.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="$ROOT/build/ubuntu-rootfs"
 ROOTFS="$WORK/rootfs"
-UBUNTU_VERSION="24.04.5"
-BASE_URL="https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release"
+UBUNTU_VERSION="26.04.1"
+UBUNTU_CODENAME="resolute"
+BASE_URL="https://cdimage.ubuntu.com/ubuntu-base/releases/26.04/release"
 BASE_FILE="ubuntu-base-${UBUNTU_VERSION}-base-arm64.tar.gz"
+# Node.js v26 LTS (repo Ubuntu 26.04 masih Node 22). Tarball resmi arm64,
+# hash dipin agar build reprodusibel dan terverifikasi.
+NODE_VERSION="v26.15.0"
+NODE_FILE="node-${NODE_VERSION}-linux-arm64.tar.xz"
+NODE_SHA256="9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af"
 
 mkdir -p "$WORK"
 cd "$WORK"
@@ -50,10 +57,10 @@ EOF
 # Build-time saja: lewati fsync dpkg agar instalasi di bawah proot+qemu jauh
 # lebih cepat. Dihapus lagi sebelum rootfs dikemas (langkah 7).
 printf 'force-unsafe-io\n' > "$ROOTFS/etc/dpkg/dpkg.cfg.d/02_unsafe_io"
-cat > "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources" <<'EOF'
+cat > "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources" <<EOF
 Types: deb
 URIs: http://ports.ubuntu.com/ubuntu-ports/
-Suites: noble noble-updates noble-security
+Suites: $UBUNTU_CODENAME $UBUNTU_CODENAME-updates $UBUNTU_CODENAME-security
 Components: main universe restricted multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
@@ -67,7 +74,18 @@ run_guest() {
 echo "== 4. apt update + pasang paket sandbox =="
 export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 run_guest 'apt-get update'
-run_guest 'apt-get install -y --no-install-recommends bash coreutils curl git jq openssh-client python3 python3-pip python3-venv nodejs npm ca-certificates tzdata procps file unzip zip xz-utils busybox-static less python3-httpx iproute2 iputils-ping'
+run_guest 'apt-get install -y --no-install-recommends bash coreutils curl git jq openssh-client python3 python3-pip python3-venv ca-certificates tzdata procps file unzip zip xz-utils busybox-static less python3-httpx iproute2 iputils-ping libstdc++6 libatomic1'
+
+echo "== 4b. Pasang Node.js $NODE_VERSION LTS (tarball resmi) =="
+[ -f "$NODE_FILE" ] || curl -fsSL -o "$NODE_FILE" "https://nodejs.org/dist/$NODE_VERSION/$NODE_FILE"
+echo "$NODE_SHA256  $NODE_FILE" | sha256sum -c -
+tar -xJf "$NODE_FILE" -C "$ROOTFS/usr/local" --strip-components=1
+for b in node npm npx; do ln -sf "/usr/local/bin/$b" "$ROOTFS/usr/bin/$b"; done
+# Binary node dari tarball tidak di-strip; strip bila cross-strip tersedia
+# agar rootfs/APK tidak membengkak oleh info debug.
+if command -v aarch64-linux-gnu-strip >/dev/null 2>&1; then
+  aarch64-linux-gnu-strip "$ROOTFS/usr/local/bin/node" || true
+fi
 
 echo "== 5. Struktur sandbox + shim apk->apt =="
 mkdir -p "$ROOTFS/etc/apk" "$ROOTFS/usr/local/bin" "$ROOTFS/var/minis"
@@ -119,7 +137,7 @@ if ! grep -q 'MinisApp shell configuration (Ubuntu fork)' "$ROOTFS/etc/bash.bash
   cat >> "$ROOTFS/etc/bash.bashrc" <<'EOF'
 
 # MinisApp shell configuration (Ubuntu fork)
-export PS1='\u@minis:\w\$ '
+export PS1='\u@minis:\\w\$ '
 export HISTFILE="$HOME/.bash_history"
 export HISTSIZE=1000
 export PAGER=less
@@ -131,15 +149,17 @@ if ! grep -q "PS1='\\\\u@minis" "$ROOTFS/root/.bashrc" 2>/dev/null; then
   cat >> "$ROOTFS/root/.bashrc" <<'EOF'
 
 # MinisApp shell configuration (Ubuntu fork)
-export PS1='\u@minis:\w\$ '
+export PS1='\u@minis:\\w\$ '
 export BROWSER=/usr/local/bin/minis-open
 export UV_LINK_MODE=symlink
 EOF
 fi
 
 echo "== 6. Uji cepat rootfs =="
-run_guest 'head -3 /etc/os-release; uname -m; python3 --version; node --version; git --version; jq --version; apk --version; busybox echo BUSYBOX_OK; python3 -c "import httpx; print(httpx.__version__)"'
-qemu-aarch64-static -L "$ROOTFS" "$ROOTFS/usr/bin/node" "$ROOTFS/usr/share/nodejs/npm/bin/npm-cli.js" --version
+run_guest 'head -3 /etc/os-release; uname -m; python3 --version; node --version; npm --version; git --version; jq --version; apk --version; busybox echo BUSYBOX_OK; python3 -c "import httpx; print(httpx.__version__)"'
+run_guest 'python3 --version | grep -q "Python 3.14" && echo PYTHON_314_OK'
+run_guest 'node --version | grep -q "^v26\." && echo NODE_26_OK'
+qemu-aarch64-static -L "$ROOTFS" "$ROOTFS/usr/local/bin/node" "$ROOTFS/usr/local/lib/node_modules/npm/bin/npm-cli.js" --version
 
 echo "== 7. Slimming + kemas tar ustar =="
 run_guest 'apt-get clean; rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /root/.cache; find / -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null; true'
@@ -151,5 +171,5 @@ rm -f "$ROOTFS/usr/bin/qemu-aarch64-static"
 (cd "$ROOTFS" && find . -printf '%p\n' | awk '{print length, $0}' | sort -rn | head -3) || true
 tar --format=ustar --hard-dereference --numeric-owner --owner=0 --group=0 -cf "$WORK/rootfs.tar" -C "$ROOTFS" .
 ls -lh "$WORK/rootfs.tar"
-tar -tf "$WORK/rootfs.tar" | grep -E '^\./etc/os-release$|^\./usr/local/bin/apk$|^\./usr/bin/busybox$|^\./usr/bin/apt-get$'
+tar -tf "$WORK/rootfs.tar" | grep -E '^\./etc/os-release$|^\./usr/local/bin/apk$|^\./usr/bin/busybox$|^\./usr/bin/apt-get$|^\./usr/local/bin/node$|^\./usr/bin/python3.14$'
 echo "SELESAI: $WORK/rootfs.tar"

@@ -1,6 +1,6 @@
 name: Minis Ubuntu APK
 
-# Membangun APK Minis dengan sandbox Ubuntu 24.04 arm64 (metode repack):
+# Membangun APK Minis dengan sandbox Ubuntu 26.04 LTS arm64 (metode repack):
 # APK resmi upstream + rootfs Ubuntu, ditandatangani keystore dari Secrets.
 # Jalankan manual (workflow_dispatch) untuk artifact, atau dorong tag
 # ubuntu-v* untuk membuat GitHub Release.
@@ -32,7 +32,7 @@ jobs:
       - name: Pasang proot dan qemu
         run: |
           sudo apt-get update
-          sudo apt-get install -y proot qemu-user-static
+          sudo apt-get install -y proot qemu-user-static xz-utils binutils-aarch64-linux-gnu
 
       - name: Siapkan JDK 17
         uses: actions/setup-java@v4
@@ -96,4 +96,4 @@ jobs:
             dist/Minis-ubuntu-arm64.apk \
             dist/Minis-ubuntu-arm64.apk.sha256 \
             --title "Minis Ubuntu $GITHUB_REF_NAME" \
-            --notes "APK Minis dengan sandbox Ubuntu 24.04 arm64 (basis upstream 1.16-beta.10 build 48). Catatan pasang dan peringatan kunci tanda tangan: lihat docs/ubuntu-fork.md."
+            --notes "APK Minis dengan sandbox Ubuntu 26.04 LTS arm64 (Python 3.14, Node.js v26 LTS; basis upstream 1.16-beta.10 build 48). Catatan pasang dan peringatan kunci tanda tangan: lihat docs/ubuntu-fork.md."
