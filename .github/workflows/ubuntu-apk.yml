@@ -53,8 +53,17 @@ jobs:
         # /var/lib/dpkg; sebagai user runner biasa cek aksesnya gagal
         # ("required read/write access to the dpkg database directory").
         run: |
-          sudo -E bash scripts/ubuntu/build-rootfs.sh
+          set -o pipefail
+          sudo -E bash scripts/ubuntu/build-rootfs.sh 2>&1 | tee "$RUNNER_TEMP/build-rootfs.log"
           sudo chown -R "$(id -un):$(id -gn)" build
+
+      - name: Unggah log build (bila gagal)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-rootfs-log
+          path: ${{ runner.temp }}/build-rootfs.log
+          if-no-files-found: ignore
 
       - name: Siapkan keystore dari secrets
         env:

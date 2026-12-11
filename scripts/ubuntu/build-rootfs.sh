@@ -34,7 +34,7 @@ sha256sum -c SHA256SUMS --ignore-missing
 
 echo "== 2. Ekstrak rootfs =="
 rm -rf "$ROOTFS"; mkdir -p "$ROOTFS"
-tar -xzf "$BASE_FILE" -C "$ROOTFS"
+tar --no-same-owner -xzf "$BASE_FILE" -C "$ROOTFS"
 
 echo "== 3. Siapkan rootfs untuk apt di bawah proot+qemu =="
 cp /etc/resolv.conf "$ROOTFS/etc/resolv.conf" || true
@@ -93,7 +93,7 @@ run_guest 'apt-get install -y --no-install-recommends bash gnu-coreutils curl gi
 echo "== 4b. Pasang Node.js $NODE_VERSION LTS (tarball resmi) =="
 [ -f "$NODE_FILE" ] || curl -fsSL -o "$NODE_FILE" "https://nodejs.org/dist/$NODE_VERSION/$NODE_FILE"
 echo "$NODE_SHA256  $NODE_FILE" | sha256sum -c -
-tar -xJf "$NODE_FILE" -C "$ROOTFS/usr/local" --strip-components=1
+tar --no-same-owner -xJf "$NODE_FILE" -C "$ROOTFS/usr/local" --strip-components=1
 for b in node npm npx; do ln -sf "/usr/local/bin/$b" "$ROOTFS/usr/bin/$b"; done
 # Binary node dari tarball tidak di-strip; strip bila cross-strip tersedia
 # agar rootfs/APK tidak membengkak oleh info debug.
@@ -182,6 +182,21 @@ run_guest 'apt-get clean; rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /root
 rm -f "$ROOTFS/etc/dpkg/dpkg.cfg.d/02_unsafe_io"
 rm -rf "$ROOTFS/var/minis"
 rm -f "$ROOTFS/usr/bin/qemu-aarch64-static"
+# uutils multicall: 115 hardlink ke satu binary 10MB; --hard-dereference di
+# bawah akan menggandakannya jadi >1GB di tar. Simpan satu salinan nyata
+# bernama "coreutils", sisanya jadi symlink (dispatch via argv0 tetap jalan).
+CU="$ROOTFS/usr/lib/cargo/bin/coreutils"
+if [ -d "$CU" ]; then
+  first="$(find "$CU" -type f -links +1 | head -1)"
+  if [ -n "$first" ]; then
+    mv "$first" "$CU/coreutils"
+    for f in "$CU"/*; do
+      [ "$f" = "$CU/coreutils" ] && continue
+      [ -f "$f" ] && ln -sf coreutils "$f"
+    done
+    ln -sf ../lib/cargo/bin/coreutils/coreutils "$ROOTFS/usr/bin/coreutils"
+  fi
+fi
 # Parser tar di aplikasi hanya mendukung ustar; hardlink diekstrak tanpa bit
 # executable, jadi dereference hardlink. Periksa path terpanjang dulu.
 (cd "$ROOTFS" && find . -printf '%p\n' | awk '{print length, $0}' | sort -rn | head -3) || true
