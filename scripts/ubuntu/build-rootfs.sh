@@ -67,8 +67,12 @@ EOF
 rm -f "$ROOTFS/etc/apt/sources.list"
 
 run_guest() {
+  # TMPDIR=/dev/shm: apt 3.2 (Ubuntu 26.04) menyalin keyring Signed-By ke
+  # file sementara di $TMPDIR lalu gpgv membacanya; di /tmp tamu, statx
+  # proot+qemu gagal (add_keyblock_resource) sehingga verifikasi tanda
+  # tangan runtuh. /dev/shm (tmpfs host) tidak terkena quirk itu.
   proot -0 -q /usr/bin/qemu-aarch64-static -r "$ROOTFS" -b /dev -b /proc -b /sys -w /root \
-    /bin/bash -lc "$1"
+    /bin/bash -lc "export TMPDIR=/dev/shm; $1"
 }
 
 echo "== 4. apt update + pasang paket sandbox =="
