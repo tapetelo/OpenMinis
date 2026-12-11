@@ -36,8 +36,12 @@ less, iproute2, iputils-ping, dll), Node.js v26 LTS dari tarball resmi
 nodejs.org (hash dipin di skrip, dipasang ke `/usr/local` dengan symlink di
 `/usr/bin`), shim `apk` -> apt untuk perintah lama, `/etc/pip.conf`
 break-system-packages, dan placeholder `etc/apk/repositories` agar penulis
-mirror bawaan aplikasi tidak gagal. Rootfs dikemas sebagai tar **ustar**
-dengan hardlink di-dereference (parser tar aplikasi hanya mendukung ustar).
+mirror bawaan aplikasi tidak gagal. Symlink coreutils diarahkan ke GNU
+coreutils (sudah ada di base sebagai `gnu*`): coreutils Rust bawaan Ubuntu
+26.04 gagal men-stat file baru di bawah proot+qemu saat build, dan GNU
+coreutils berperilaku identik di perangkat. Rootfs dikemas sebagai tar
+**ustar** dengan hardlink di-dereference (parser tar aplikasi hanya
+mendukung ustar).
 
 `scripts/ubuntu/repack-apk.sh` mengambil APK resmi upstream, mengganti
 asset rootfs (nama asset dipertahankan agar runtime tetap mengenalnya) dan

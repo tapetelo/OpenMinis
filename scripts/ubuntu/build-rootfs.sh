@@ -66,6 +66,16 @@ Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 EOF
 rm -f "$ROOTFS/etc/apt/sources.list"
 
+# Ubuntu 26.04 memakai coreutils Rust (uutils) sebagai /usr/bin/chmod dkk.
+# Di bawah proot+qemu, statx uutils gagal (ENOENT) untuk file yang baru
+# dibuat, sehingga postinst ca-certificates (chmod *.crt.new) dan python3
+# (mkdir /etc/python3) runtuh. Base juga membawa GNU coreutils (gnu*),
+# jadi arahkan symlink ke versi GNU sebelum instalasi paket.
+for f in "$ROOTFS"/usr/bin/gnu*; do
+  n="$(basename "$f")"; t="${n#gnu}"
+  [ -n "$t" ] && ln -sf "$n" "$ROOTFS/usr/bin/$t"
+done
+
 run_guest() {
   # TMPDIR=/dev/shm: apt 3.2 (Ubuntu 26.04) menyalin keyring Signed-By ke
   # file sementara di $TMPDIR lalu gpgv membacanya; di /tmp tamu, statx
@@ -78,7 +88,7 @@ run_guest() {
 echo "== 4. apt update + pasang paket sandbox =="
 export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 run_guest 'apt-get update'
-run_guest 'apt-get install -y --no-install-recommends bash coreutils curl git jq openssh-client python3 python3-pip python3-venv ca-certificates tzdata procps file unzip zip xz-utils busybox-static less python3-httpx iproute2 iputils-ping libstdc++6 libatomic1'
+run_guest 'apt-get install -y --no-install-recommends bash gnu-coreutils curl git jq openssh-client python3 python3-pip python3-venv ca-certificates tzdata procps file unzip zip xz-utils busybox-static less python3-httpx iproute2 iputils-ping libstdc++6 libatomic1'
 
 echo "== 4b. Pasang Node.js $NODE_VERSION LTS (tarball resmi) =="
 [ -f "$NODE_FILE" ] || curl -fsSL -o "$NODE_FILE" "https://nodejs.org/dist/$NODE_VERSION/$NODE_FILE"
@@ -160,7 +170,9 @@ EOF
 fi
 
 echo "== 6. Uji cepat rootfs =="
-run_guest 'head -3 /etc/os-release; uname -m; python3 --version; node --version; npm --version; git --version; jq --version; apk --version; busybox echo BUSYBOX_OK; python3 -c "import httpx; print(httpx.__version__)"'
+# npm dipanggil lewat path eksplisit: resolusi symlink modul Node terkena
+# quirk statx proot+qemu di harness build (di perangkat asli npm normal).
+run_guest 'head -3 /etc/os-release; uname -m; python3 --version; node --version; node /usr/local/lib/node_modules/npm/bin/npm-cli.js --version; git --version; jq --version; apk --version; busybox echo BUSYBOX_OK; python3 -c "import httpx; print(httpx.__version__)"'
 run_guest 'python3 --version | grep -q "Python 3.14" && echo PYTHON_314_OK'
 run_guest 'node --version | grep -q "^v26\." && echo NODE_26_OK'
 qemu-aarch64-static -L "$ROOTFS" "$ROOTFS/usr/local/bin/node" "$ROOTFS/usr/local/lib/node_modules/npm/bin/npm-cli.js" --version
