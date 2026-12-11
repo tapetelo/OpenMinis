@@ -57,6 +57,13 @@ EOF
 # Build-time saja: lewati fsync dpkg agar instalasi di bawah proot+qemu jauh
 # lebih cepat. Dihapus lagi sebelum rootfs dikemas (langkah 7).
 printf 'force-unsafe-io\n' > "$ROOTFS/etc/dpkg/dpkg.cfg.d/02_unsafe_io"
+# Build-time saja: lewati trigger dpkg. Trigger py3compile runtuh di bawah
+# proot+qemu pada runner (exit 100 saat setup paket python3-*), padahal
+# hasil .pyc-nya dibuang lagi saat slimming. Trigger yang benar-benar
+# dibutuhkan (ldconfig, ca-certificates) dijalankan manual sesudah
+# instalasi; trigger lain tetap pending dan akan diproses apt di
+# perangkat. File ini dihapus sebelum rootfs dikemas (langkah 7).
+printf 'DPkg::options { "--no-triggers"; };\n' > "$ROOTFS/etc/apt/apt.conf.d/99-no-triggers"
 cat > "$ROOTFS/etc/apt/sources.list.d/ubuntu.sources" <<EOF
 Types: deb
 URIs: http://ports.ubuntu.com/ubuntu-ports/
@@ -101,8 +108,10 @@ until run_guest "apt-get install -y --no-install-recommends $PKGS"; do
     exit 1
   fi
   echo "apt install gagal, percobaan ke-$attempt..."
-  run_guest 'dpkg --configure -a || true'
+  run_guest 'dpkg --configure -a --no-triggers || true'
 done
+# Trigger yang dilewati di atas: jalankan manual yang dibutuhkan rootfs.
+run_guest 'ldconfig; update-ca-certificates'
 
 echo "== 4b. Pasang Node.js $NODE_VERSION LTS (tarball resmi) =="
 [ -f "$NODE_FILE" ] || curl -fsSL -o "$NODE_FILE" "https://nodejs.org/dist/$NODE_VERSION/$NODE_FILE"
@@ -194,6 +203,7 @@ qemu-aarch64-static -L "$ROOTFS" "$ROOTFS/usr/local/bin/node" "$ROOTFS/usr/local
 echo "== 7. Slimming + kemas tar ustar =="
 run_guest 'apt-get clean; rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /root/.cache; find / -name __pycache__ -type d -prune -exec rm -rf {} + 2>/dev/null; true'
 rm -f "$ROOTFS/etc/dpkg/dpkg.cfg.d/02_unsafe_io"
+rm -f "$ROOTFS/etc/apt/apt.conf.d/99-no-triggers"
 rm -rf "$ROOTFS/var/minis"
 rm -f "$ROOTFS/usr/bin/qemu-aarch64-static"
 # uutils multicall: 115 hardlink ke satu binary 10MB; --hard-dereference di

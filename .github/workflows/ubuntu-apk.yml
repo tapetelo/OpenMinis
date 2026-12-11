@@ -65,12 +65,23 @@ jobs:
           path: ${{ runner.temp }}/build-rootfs.log
           if-no-files-found: ignore
 
-      - name: Tampilkan ekor log build (bila gagal)
+      - name: Kirim ekor log build ke komentar commit (bila gagal)
         if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          echo "== 60 baris terakhir log build =="
-          msg="$(tail -n 60 "$RUNNER_TEMP/build-rootfs.log" | sed 's/%/%25/g' | awk 'BEGIN{ORS="%0A"} {print}')"
-          printf '::error::%s\n' "$msg"
+          tail -n 120 "$RUNNER_TEMP/build-rootfs.log" > "$RUNNER_TEMP/log-tail.txt" || true
+          python3 - <<'PY'
+          import json, os, urllib.request
+          tail = open(os.path.join(os.environ['RUNNER_TEMP'], 'log-tail.txt'), errors='replace').read()
+          body = 'Log build gagal (120 baris terakhir):\n\n```\n' + tail + '\n```'
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{os.environ['GITHUB_REPOSITORY']}/commits/{os.environ['GITHUB_SHA']}/comments",
+              data=json.dumps({'body': body}).encode(),
+              headers={'Authorization': f"Bearer {os.environ['GH_TOKEN']}", 'Accept': 'application/vnd.github+json'},
+              method='POST')
+          print(urllib.request.urlopen(req).status)
+          PY
 
       - name: Siapkan keystore dari secrets
         env:
