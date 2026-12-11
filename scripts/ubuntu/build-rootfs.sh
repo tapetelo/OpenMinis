@@ -211,7 +211,9 @@ rm -f "$ROOTFS/usr/bin/qemu-aarch64-static"
 # bernama "coreutils", sisanya jadi symlink (dispatch via argv0 tetap jalan).
 CU="$ROOTFS/usr/lib/cargo/bin/coreutils"
 if [ -d "$CU" ]; then
-  first="$(find "$CU" -type f -links +1 | head -1)"
+  # -print -quit, bukan | head -1: dengan pipefail, head yang menutup pipa
+  # lebih dulu membuat find mati Broken pipe dan set -e menggagalkan build.
+  first="$(find "$CU" -type f -links +1 -print -quit)"
   if [ -n "$first" ]; then
     mv "$first" "$CU/coreutils"
     for f in "$CU"/*; do
@@ -223,7 +225,7 @@ if [ -d "$CU" ]; then
 fi
 # Parser tar di aplikasi hanya mendukung ustar; hardlink diekstrak tanpa bit
 # executable, jadi dereference hardlink. Periksa path terpanjang dulu.
-(cd "$ROOTFS" && find . -printf '%p\n' | awk '{print length, $0}' | sort -rn | head -3) || true
+(cd "$ROOTFS" && find . -printf '%p\n' | awk '{print length, $0}' | sort -rn | awk 'NR<=3') || true
 tar --format=ustar --hard-dereference --numeric-owner --owner=0 --group=0 -cf "$WORK/rootfs.tar" -C "$ROOTFS" .
 ls -lh "$WORK/rootfs.tar"
 tar -tf "$WORK/rootfs.tar" | grep -E '^\./etc/os-release$|^\./usr/local/bin/apk$|^\./usr/bin/busybox$|^\./usr/bin/apt-get$|^\./usr/local/bin/node$|^\./usr/bin/python3.14$'
