@@ -88,7 +88,21 @@ run_guest() {
 echo "== 4. apt update + pasang paket sandbox =="
 export DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 run_guest 'apt-get update'
-run_guest 'apt-get install -y --no-install-recommends bash gnu-coreutils curl git jq openssh-client python3 python3-pip python3-venv ca-certificates tzdata procps file unzip zip xz-utils busybox-static less python3-httpx iproute2 iputils-ping libstdc++6 libatomic1'
+# Instalasi bisa gagal sesaat di bawah proot+qemu (quirk statx membuat
+# py3compile/postinst sesekali runtuh dengan exit 100). apt/dpkg dapat
+# dilanjutkan, jadi ulangi sampai 3 kali dengan dpkg --configure -a di
+# antara percobaan.
+PKGS='bash gnu-coreutils curl git jq openssh-client python3 python3-pip python3-venv ca-certificates tzdata procps file unzip zip xz-utils busybox-static less python3-httpx iproute2 iputils-ping libstdc++6 libatomic1'
+attempt=1
+until run_guest "apt-get install -y --no-install-recommends $PKGS"; do
+  attempt=$((attempt+1))
+  if [ "$attempt" -gt 3 ]; then
+    echo "apt install gagal setelah 3 percobaan"
+    exit 1
+  fi
+  echo "apt install gagal, percobaan ke-$attempt..."
+  run_guest 'dpkg --configure -a || true'
+done
 
 echo "== 4b. Pasang Node.js $NODE_VERSION LTS (tarball resmi) =="
 [ -f "$NODE_FILE" ] || curl -fsSL -o "$NODE_FILE" "https://nodejs.org/dist/$NODE_VERSION/$NODE_FILE"
